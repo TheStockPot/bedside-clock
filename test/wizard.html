@@ -16,7 +16,7 @@ next(); ok("Kiosk Satellite question comes after the device", q("h2").textConten
 next(); ok("Navigation step comes next, with a picture of the Home page with and without the navbar", q("h2").textContent==="Navigation" && qa(".tile").length===2 && qa("img.shot").length===2 && qa("img.shot").every(x=>x.src.startsWith("data:image/jpeg")));
 next(); ok("background step: 6 gradients, none and custom (no bundled photos)", qa(".tile").length===8 && !qa(".tile").some(t=>t.textContent.includes("Rocket ship")));
 qa(".tile")[1].click(); ok("ocean", el._config.background==="ocean");
-next(); ok("pages step", qa(".tile").length===8);
+next(); ok("pages step", qa(".tile").length===9);
 qa(".tile")[1].click(); ok("baby enabled", el._config.pages.baby.enabled);
 next(); ok("home config step", q("h2").textContent==="Home page");
 next(); ok("baby step", q("h2").textContent==="Baby monitor page");
@@ -29,6 +29,10 @@ qa(".dot")[0].click(); ok("dot jump back", q("h2").textContent==="Before you sta
   el2.setConfig({type:"custom:bedside-clock-setup-card"}); el2._config.pages.home.layout="controls4"; el2._step=0;
   let err=""; try { el2._render(); } catch(e) { err=String(e); }
   ok("deps step renders when a Home tile layout needs Bubble Card (no crash)", !err && el2.textContent.includes("Home tiles")); }
+{ const e=document.createElement("bedside-clock-setup-card"); e.hass={states:{}, callWS: async()=>({})}; document.getElementById("host").appendChild(e);
+  e.setConfig({type:"custom:bedside-clock-setup-card"}); e._config.pages.energy.enabled=true; e._step=e._steps().indexOf("energy"); e._render();
+  ok("energy step: three layouts (default Power flow), no entity needed, never blocks Next", e._steps().includes("energy") && e._validate("energy")==="" && [...e.querySelectorAll(".t")].map(t=>t.textContent).join()==="Power flow,Usage graph,Both" && e._config.pages.energy.layout==="flow");
+  [...e.querySelectorAll(".tile")][2].click(); ok("energy step: choosing Both saves the layout", e._config.pages.energy.layout==="both"); }
 { const mk=(device,layout)=>{ const e=document.createElement("bedside-clock-setup-card"); e.hass={states:{}, callWS: async()=>({})}; document.getElementById("host").appendChild(e);
     e.setConfig({type:"custom:bedside-clock-setup-card"}); e._config.device=device; e._config.pages.home.layout=layout; e._config.pages.home.quick_buttons=[{entity:"light.a"},{entity:"light.b"},{entity:"light.c"},{entity:"light.d"},{entity:"light.e"}]; e._step=e._steps().indexOf("home"); e._render(); return e; };
   const cards=(e)=>[...e.querySelectorAll("h3")].map(t=>t.textContent).filter(t=>/^Card [0-9]$/.test(t));

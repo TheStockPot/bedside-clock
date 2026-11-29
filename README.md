@@ -17,6 +17,7 @@ displays. No integration needed: it works like the Energy dashboard, with a buil
 - **Calendar** - this week's events as a list.
 - **Timer** - large quick-start tiles, a custom timer picker and a list of running timers (voice-assistant timers appear automatically).
 - **Shopping list** - a to-do list sized for touch.
+- **Energy** - Home Assistant's own energy cards on your background: a live power flow diagram, a usage graph, or both side by side. It uses your Energy dashboard setup (Settings > Dashboards > Energy), so there is nothing to pick and no extra card to install.
 
 The navigation bar adapts to the pages you enable. It shows at most 5 buttons, so extra pages move into a "More"
 pop-up. The climate fan sits at the bottom, above the light shortcut. If you would rather not use the navbar, the
