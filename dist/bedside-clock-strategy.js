@@ -70,7 +70,7 @@ const DEFAULT_CONFIG = {
   dashboard_path: "",
   kiosk_satellite: { enabled: false, device: "", entity: "" }, // Kiosk Satellite app: Calendar, Cameras and Timer can use its built-in views (device: its device id; entity: an entity of it, from older setups)
   kiosk: { hide_header: true, header_users: "" }, // hide the Home Assistant header (kiosk-mode), only on screens as narrow as an Echo
-  navbar: { light_entity: "", hide: false, shortcuts: [] }, // hide: no navbar, swipe between pages instead (needs hass-swipe-navigation); shortcuts: buttons that open a Kiosk Satellite view, { view, shortcut_view, name, icon }
+  navbar: { toggles: [], hide: false, shortcuts: [] }, // toggles: light and fan entities, each a navbar button that switches it on and off (older configs: light_entity, one light); hide: no navbar, swipe between pages instead (needs hass-swipe-navigation); shortcuts: buttons that open a Kiosk Satellite view, { view, shortcut_view, name, icon }
   pages: {
     home: { enabled: true, weather: "", layout: "clock", quick_buttons: [], screens: [] }, // screens: the home screens, each { layout, quick_buttons }; the first is "Home" (layout and quick_buttons mirror it)
     baby: { enabled: false, camera: "" },
@@ -100,6 +100,16 @@ const PAGE_META = {
 // The pages in the order the user chose (page_order), with any page not in it following in the default order.
 export function pageOrder(cfg) {
   const known = Object.keys(PAGE_META);
+  const saved = (Array.isArray(cfg?.page_order) ? cfg.page_order : []).filter((k, i, a) => known.includes(k) && a.indexOf(k) === i);
+  return [...saved, ...known.filter((k) => !saved.includes(k))];
+}
+
+// The navbar order: the pages and the light/fan toggles (entity ids), as the user arranged them in page_order. Pages missing
+// from it follow in the default order, then toggles missing from it in the order they were added. With the navbar hidden
+// there are no toggles, so this is just the pages.
+export function navbarOrder(cfg) {
+  const toggles = cfg?.navbar && !cfg.navbar.hide ? cfg.navbar.toggles || [] : [];
+  const known = [...Object.keys(PAGE_META), ...toggles];
   const saved = (Array.isArray(cfg?.page_order) ? cfg.page_order : []).filter((k, i, a) => known.includes(k) && a.indexOf(k) === i);
   return [...saved, ...known.filter((k) => !saved.includes(k))];
 }
@@ -204,6 +214,14 @@ export function normaliseConfig(raw) {
   h.screens = screens;
   h.layout = screens[0].layout;
   h.quick_buttons = screens[0].quick_buttons;
+  // the navbar toggles: older configs have a single light_entity, which becomes the first toggle
+  const n = cfg.navbar;
+  const toggles = (Array.isArray(n.toggles) ? n.toggles : typeof n.toggles === "string" ? [n.toggles] : []).filter((e) => typeof e === "string" && e);
+  if (typeof n.light_entity === "string" && n.light_entity) toggles.unshift(n.light_entity);
+  n.toggles = [...new Set(toggles)];
+  delete n.light_entity;
+  // page_order also holds the toggles' place among the pages; toggles that were removed are dropped from it
+  if (Array.isArray(cfg.page_order)) cfg.page_order = cfg.page_order.filter((k) => PAGE_META[k] || n.toggles.includes(k));
   return cfg;
 }
 
@@ -296,62 +314,84 @@ function dashboardBase(cfg) {
 
 const MAX_NAVBAR_BUTTONS = 5; // Echo Show limit for the side menu
 
-// Lays out navbar routes: pages first, light toggle always top level. If everything
-// does not fit in MAX_NAVBAR_BUTTONS, the overflow pages move into a "More" popup
-// that takes the slot just before the light.
-// `tail` routes (the climate fan) sit at the very bottom, between the "More" popup and the light.
-export function layoutNavbarRoutes(pages, lightRoute, max = MAX_NAVBAR_BUTTONS, tail = []) {
-  const slots = max - (lightRoute ? 1 : 0) - tail.length;
-  let routes;
-  if (pages.length <= slots) {
-    routes = [...pages];
-  } else {
-    routes = pages.slice(0, slots - 1);
-    routes.push({
+// Lays out the navbar: `items` are { route, toggle } in the order the user chose (pages and light/fan toggles mixed).
+// If everything does not fit in `max`, a "More" popup takes the slot after the last page left in the bar and holds
+// the rest (in order). The toggles stay in the bar ahead of pages (one tap matters more for them), as long as one
+// page still fits. `tail` routes (the climate fan) sit right after the "More" popup (or the last page).
+export function layoutNavbar(items, max = MAX_NAVBAR_BUTTONS, tail = []) {
+  const avail = max - tail.length;
+  let top = items, overflow = [];
+  if (items.length > avail) {
+    const room = Math.max(0, avail - 1); // one slot goes to the "More" popup
+    const idx = (toggle) => items.map((x, i) => (!!x.toggle === toggle ? i : -1)).filter((i) => i >= 0);
+    const pageIdx = idx(false);
+    const keepToggles = idx(true).slice(0, Math.max(0, room - Math.min(pageIdx.length, 1)));
+    const keep = new Set([...keepToggles, ...pageIdx.slice(0, room - keepToggles.length)]);
+    top = items.filter((_, i) => keep.has(i));
+    overflow = items.filter((_, i) => !keep.has(i));
+  }
+  const routes = top.map((x) => x.route);
+  let at = 0;
+  top.forEach((x, i) => { if (!x.toggle) at = i + 1; });
+  const insert = [];
+  if (overflow.length)
+    insert.push({
       icon: "mdi:dots-horizontal",
-      label: pages[0].label ? "More" : "",
-      popup: pages.slice(slots - 1),
+      label: (items.find((x) => !x.toggle) || items[0]).route.label ? "More" : "",
+      popup: overflow.map((x) => x.route),
       tap_action: { action: "open-popup" },
     });
-  }
-  routes.push(...tail);
-  if (lightRoute) routes.push(lightRoute);
+  routes.splice(at, 0, ...insert, ...tail);
   return routes;
 }
 
+// The same with the pages first and the toggles (one route, a list of them or null) after them.
+export function layoutNavbarRoutes(pages, toggleRoutes, max = MAX_NAVBAR_BUTTONS, tail = []) {
+  const toggles = (Array.isArray(toggleRoutes) ? toggleRoutes : [toggleRoutes]).filter(Boolean);
+  return layoutNavbar([...pages.map((route) => ({ route })), ...toggles.map((route) => ({ route, toggle: true }))], max, tail);
+}
+
+// A navbar button that switches a light or fan on and off (hold for its details). The icon turns yellow while it is on;
+// a fan's icon also changes between mdi:fan-off and mdi:fan.
+export function toggleRoute(entity) {
+  const id = JSON.stringify(entity);
+  const isOn = "hass.states[" + id + "]?.state === 'on'";
+  const isFan = entity.startsWith("fan.");
+  return {
+    icon: isFan ? "[[[\n  return " + isOn + " ? 'mdi:fan' : 'mdi:fan-off';\n]]]\n" : "mdi:lightbulb",
+    label: "",
+    url: "",
+    tap_action: { action: "toggle", entity },
+    hold_action: { action: "more-info", entity },
+    icon_color: "[[[\n  return " + isOn + " ? 'yellow' : 'var(--primary-text-color)';\n]]]\n",
+  };
+}
+
 function buildNavbar(cfg, base, { autoPadding = true } = {}) {
-  const pages = [];
-  const tail = []; // the climate fan goes below the "More" popup, above the light
-  for (const key of pageOrder(cfg)) {
+  const items = []; // { route, toggle } in the chosen order
+  const tail = []; // the climate fan goes below the "More" popup
+  const page = (route) => items.push({ route });
+  for (const key of navbarOrder(cfg)) {
+    if (!PAGE_META[key]) { items.push({ route: toggleRoute(key), toggle: true }); continue; } // a light or fan toggle
     const meta = PAGE_META[key];
     if (!cfg.pages[key].enabled) continue;
     if (KS_PAGES.includes(key) && ksChosen(cfg, key)) {
       // Kiosk Satellite's own view: the button runs an action instead of going to a page of this dashboard
-      if (ksActive(cfg, key)) pages.push({ icon: meta.icon, label: cfg.show_labels ? meta.label : "", url: "", tap_action: ksAction(cfg, key) });
+      if (ksActive(cfg, key)) page({ icon: meta.icon, label: cfg.show_labels ? meta.label : "", url: "", tap_action: ksAction(cfg, key) });
       continue;
     }
     const route = { icon: key === "home" && cfg.pages.home.screens?.[0]?.icon ? cfg.pages.home.screens[0].icon : meta.icon, label: cfg.show_labels ? meta.label : "", url: `/${base}/${meta.path}` };
     // Climate is a pop-up on the current page, not a page of its own
     if (key === "climate") { route.url = CLIMATE_HASH; tail.push(route); continue; }
-    pages.push(route);
+    page(route);
     // more home screens each get a button after Home
-    if (key === "home") for (let i = 1; i < (cfg.pages.home.screens || []).length; i++) pages.push({ icon: cfg.pages.home.screens[i].icon || "mdi:home-outline", label: cfg.show_labels ? `Home ${i + 1}` : "", url: `/${base}/home-${i + 1}` });
+    if (key === "home") for (let i = 1; i < (cfg.pages.home.screens || []).length; i++) page({ icon: cfg.pages.home.screens[i].icon || "mdi:home-outline", label: cfg.show_labels ? `Home ${i + 1}` : "", url: `/${base}/home-${i + 1}` });
   }
-  // Kiosk Satellite shortcuts follow the pages (and move into the "More" pop-up with them when the bar is full)
-  for (const sc of cfg._navShortcuts || []) pages.push({ icon: sc.icon, label: cfg.show_labels ? sc.label : "", url: "", tap_action: sc.tap_action });
-  const light = cfg.navbar.light_entity;
-  const lightRoute = light
-    ? {
-        icon: "mdi:lightbulb",
-        label: "",
-        url: "",
-        tap_action: { action: "toggle", entity: light },
-        hold_action: { action: "more-info", entity: light },
-        icon_color:
-          "[[[\n  return hass.states['" + light + "']?.state === 'on' ? 'yellow' : 'var(--primary-text-color)';\n]]]\n",
-      }
-    : null;
-  const routes = layoutNavbarRoutes(pages, lightRoute, DEVICES[cfg.device].maxButtons, tail);
+  // Kiosk Satellite shortcuts follow the last page (and move into the "More" pop-up with the pages when the bar is full)
+  let last = 0;
+  items.forEach((x, i) => { if (!x.toggle) last = i + 1; });
+  items.splice(last, 0, ...(cfg._navShortcuts || []).map((sc) => ({ route: { icon: sc.icon, label: cfg.show_labels ? sc.label : "", url: "", tap_action: sc.tap_action } })));
+  const routes = layoutNavbar(items, DEVICES[cfg.device].maxButtons, tail);
   const card = {
     type: "custom:navbar-card",
     routes,
@@ -888,9 +928,9 @@ function tileFor(b, hass, pal = DEFAULT_PALETTE, { radius = TILE_RADIUS, rows = 
 // The cards to show: the configured ones that are filled in, at most `count`, each with its view action when it opens a Kiosk Satellite view.
 function quickButtons(cfg, count, hass) {
   const list = (cfg.pages.home.quick_buttons || []).map((b) => ({ ...b }));
-  // the first button is the lights; it defaults to the navbar light entity
+  // the first button is the lights; it defaults to the first light among the navbar toggles
   if (list.length === 0 || (!list[0].entity && !hasShortcut(cfg, list[0]))) {
-    const light = cfg.navbar.light_entity;
+    const light = (cfg.navbar.toggles || []).find((e) => e.startsWith("light."));
     if (light) list[0] = { entity: light, name: (list[0] && list[0].name) || "Lights", icon: (list[0] && list[0].icon) || "" };
   }
   return list
@@ -1746,7 +1786,7 @@ const LABELS = {
   dashboard_path: "Dashboard URL path (leave blank to auto-detect)",
   hide_header: "Hide the Home Assistant header on the Echo",
   header_users: "Users who still see the header (comma separated)",
-  light_entity: "Light toggle (optional)",
+  toggles: "Light and fan toggles (optional)",
   hide: "Hide the navbar and swipe left or right between pages instead",
   weather: "Weather entity (optional)",
   time_format: "Clock",
@@ -2237,20 +2277,27 @@ class BedsideClockEditor extends HTMLElement {
         this._el("div", "d", info.desc, t);
       });
     }
-    // the order of the chosen pages: in the navbar, in the wizard and when swiping
-    const chosen = pageOrder(this._config).filter((k) => this._config.pages[k].enabled);
+    // the order of the chosen pages (in the navbar, in the wizard and when swiping) and of the navbar's light and fan toggles
+    const chosen = navbarOrder(this._config).filter((k) => !PAGE_META[k] || this._config.pages[k].enabled);
     if (chosen.length < 2) return;
     const head = this._el("h3", "", "Order", body);
     head.style.marginTop = "24px";
-    this._el("p", "note", "The order of the pages in the navbar and when swiping between them. The first page is the one the dashboard opens on.", body);
+    const hasToggles = chosen.some((k) => !PAGE_META[k]);
+    this._el("p", "note", "The order of the pages in the navbar and when swiping between them. The first page is the one the dashboard opens on." + (hasToggles ? " The light and fan toggles (from the Navigation step) can be placed anywhere among the pages; they only appear in the navbar." : ""), body);
+    const info = (k) => {
+      if (PAGE_META[k]) return { icon: PAGE_INFO[k].icon, title: PAGE_INFO[k].title };
+      const st = this._hass && this._hass.states && this._hass.states[k];
+      const fan = k.startsWith("fan.");
+      return { icon: fan ? "mdi:fan" : "mdi:lightbulb", title: `${(st && st.attributes && st.attributes.friendly_name) || k} (${fan ? "fan" : "light"} toggle)` };
+    };
     chosen.forEach((k, i) => {
       const row = this._el("div", "orow", undefined, body);
       const ic = document.createElement("ha-icon");
-      ic.setAttribute("icon", PAGE_INFO[k].icon);
+      ic.setAttribute("icon", info(k).icon);
       row.appendChild(ic);
-      this._el("div", "n", `${i + 1}. ${PAGE_INFO[k].title}`, row);
+      this._el("div", "n", `${i + 1}. ${info(k).title}`, row);
       const move = (dir) => this._change((c) => {
-        const full = pageOrder(c);
+        const full = navbarOrder({ ...c, navbar: { ...c.navbar, hide: false } }); // keeps the toggles' places while the navbar is hidden
         const other = chosen[i + dir];
         const a = full.indexOf(k), b = full.indexOf(other);
         [full[a], full[b]] = [full[b], full[a]];
@@ -2258,8 +2305,8 @@ class BedsideClockEditor extends HTMLElement {
       }, true);
       const up = this._button(row, "↑", () => move(-1), "btn small");
       const down = this._button(row, "↓", () => move(1), "btn small");
-      up.setAttribute("aria-label", "Move " + PAGE_INFO[k].title + " up");
-      down.setAttribute("aria-label", "Move " + PAGE_INFO[k].title + " down");
+      up.setAttribute("aria-label", "Move " + info(k).title + " up");
+      down.setAttribute("aria-label", "Move " + info(k).title + " down");
       if (i === 0) up.disabled = true;
       if (i === chosen.length - 1) down.disabled = true;
     });
@@ -2557,13 +2604,18 @@ class BedsideClockEditor extends HTMLElement {
       })
     );
     if (n.hide) {
-      this._el("p", "note", "Swiping between pages needs the hass-swipe-navigation card from the Marketplace. If you use Kiosk Satellite on your Echo, you can enable swipe navigation there instead. The climate pop-up, the light shortcut and Kiosk Satellite shortcuts live in the navbar, so add the thermostat and light as Home cards instead.", body);
+      this._el("p", "note", "Swiping between pages needs the hass-swipe-navigation card from the Marketplace. If you use Kiosk Satellite on your Echo, you can enable swipe navigation there instead. The climate pop-up, the light and fan toggles and Kiosk Satellite shortcuts live in the navbar, so add the thermostat, lights and fans as Home cards instead.", body);
       return;
     }
     const light = this._el("div", "", undefined, body);
     light.style.marginTop = "16px";
-    this._form(light, [{ name: "light_entity", selector: { entity: { domain: "light" } } }], n, (v) => this._change((c) => (c.navbar.light_entity = v.light_entity || "")));
-    this._el("p", "note", "Adds a light button to the bottom of the navbar that switches this light on and off.", body);
+    this._form(light, [{ name: "toggles", selector: { entity: { domain: ["light", "fan"], multiple: true } } }], { toggles: n.toggles || [] }, (v) =>
+      this._change((c) => {
+        c.navbar.toggles = [...new Set((Array.isArray(v.toggles) ? v.toggles : [v.toggles]).filter(Boolean))];
+        delete c.navbar.light_entity;
+      })
+    );
+    this._el("p", "note", "Each light or fan gets a button at the bottom of the navbar that switches it on and off (hold it for more controls). A fan's icon shows whether it is running. If the navbar runs out of room, extra toggles move into the \"More\" pop-up.", body);
     if (!ks.enabled) return;
 
     // Kiosk Satellite shortcuts: buttons that open one of its views
@@ -2621,7 +2673,7 @@ class BedsideClockEditor extends HTMLElement {
     row("Kiosk Satellite", c.kiosk_satellite.enabled ? "Yes" + (KS_PAGES.filter((k) => ksChosen(c, k)).length ? " (built-in: " + KS_PAGES.filter((k) => ksChosen(c, k)).map((k) => PAGE_INFO[k].title).join(", ") + ")" : "") : "No");
     row("Pages", pageOrder(c).filter((k) => c.pages[k].enabled).map((k) => PAGE_INFO[k].title).join(", "));
     row("Hide header", c.kiosk.hide_header ? "Yes (on the Echo only)" : "No");
-    row("Navbar", c.navbar.hide ? "Hidden (swipe between pages)" : [c.navbar.light_entity && "Light shortcut", c.kiosk_satellite.enabled && (c.navbar.shortcuts || []).length && `${c.navbar.shortcuts.length} Kiosk Satellite shortcut${c.navbar.shortcuts.length > 1 ? "s" : ""}`].filter(Boolean).join(", ") || "Shown");
+    row("Navbar", c.navbar.hide ? "Hidden (swipe between pages)" : [(c.navbar.toggles || []).length && `${c.navbar.toggles.length} light/fan toggle${c.navbar.toggles.length > 1 ? "s" : ""}`, c.kiosk_satellite.enabled && (c.navbar.shortcuts || []).length && `${c.navbar.shortcuts.length} Kiosk Satellite shortcut${c.navbar.shortcuts.length > 1 ? "s" : ""}`].filter(Boolean).join(", ") || "Shown");
     // steps left incomplete (possible now that steps can be visited in any order), each one a button that goes to it
     const steps = this._steps();
     steps.forEach((id, idx) => {

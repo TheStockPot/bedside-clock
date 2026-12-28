@@ -19,7 +19,10 @@ displays. No integration needed: it works like the Energy dashboard, with a buil
 - **Shopping list** - a to-do list sized for touch.
 
 The navigation bar adapts to the pages you enable. It shows at most 5 buttons, so extra pages move into a "More"
-pop-up. The climate fan sits at the bottom, above the light shortcut. If you would rather not use the navbar, the
+pop-up. The climate fan sits after the last page (and the "More" pop-up). You can add any number of lights and
+fans as toggles (tap to switch on and off, hold for more controls); a fan's icon changes between `mdi:fan-off` and
+`mdi:fan` with its state, and toggles that do not fit move into the "More" pop-up. The toggles
+appear in the Pages step's Order list, so you can place them anywhere among the pages. If you would rather not use the navbar, the
 wizard can hide it and you swipe between pages instead (see below).
 
 ## Screenshots (Echo Show 8)
@@ -98,8 +101,8 @@ In the wizard's Navigation step, choose **No navbar**:
 
 ![Navigation step of the setup wizard](images/wizard-navigation.png)
 
-Swiping needs the hass-swipe-navigation card from the Marketplace, or you can enable swipe navigation in Kiosk Satellite instead (see above). The climate pop-up and light
-shortcut live in the navbar, so add the thermostat and light as Home cards instead.
+Swiping needs the hass-swipe-navigation card from the Marketplace, or you can enable swipe navigation in Kiosk Satellite instead (see above). The climate pop-up and the light
+and fan toggles live in the navbar, so add the thermostat, lights and fans as Home cards instead.
 
 ## Development
 See [DEVELOPMENT.md](DEVELOPMENT.md) if you want to work on the code.

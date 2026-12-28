@@ -44,9 +44,9 @@ qa(".dot")[0].click(); ok("dot jump back", q("h2").textContent==="Before you sta
   e._step=e._steps().indexOf("deps"); e._render(); ok("The first step lists the optional kiosk-mode card", e.textContent.includes("kiosk-mode (optional)"));
   e._step=e._steps().indexOf("navbar"); e._render();
   const fields=()=>JSON.stringify([...e.querySelectorAll("ha-form")].map(f=>f.schema&&f.schema.map(x=>x.name)));
-  ok("The Navigation step has the navbar picture choice and, while the navbar is shown, the light shortcut", e.querySelector("h2").textContent==="Navigation" && fields().includes("light_entity") && e.querySelectorAll("img.shot").length===2);
+  ok("The Navigation step has the navbar picture choice and, while the navbar is shown, the light and fan toggles (lights and fans, more than one)", e.querySelector("h2").textContent==="Navigation" && fields().includes("toggles") && (()=>{ const f=[...e.querySelectorAll("ha-form")].find(f=>f.schema&&f.schema[0].name==="toggles"); const sel=f.schema[0].selector.entity; return sel.multiple===true && sel.domain.join()==="light,fan"; })() && e.querySelectorAll("img.shot").length===2);
   e._config.navbar.hide=true; e._render();
-  ok("With the navbar hidden the light shortcut is dropped and a note explains swipe navigation", !fields().includes("light_entity") && e.textContent.includes("hass-swipe-navigation") && e.textContent.includes("Kiosk Satellite shortcuts live in the navbar")); }
+  ok("With the navbar hidden the toggles are dropped and a note explains swipe navigation", !fields().includes("toggles") && e.textContent.includes("hass-swipe-navigation") && e.textContent.includes("Kiosk Satellite shortcuts live in the navbar")); }
 { const e=document.createElement("bedside-clock-setup-card"); e.hass={states:{}, callWS: async()=>({})}; document.getElementById("host").appendChild(e);
   e.setConfig({type:"custom:bedside-clock-setup-card"}); e._step=e._steps().indexOf("background"); e._render(); await new Promise(r=>setTimeout(r,100));
   const inputs=[...e.querySelectorAll(".palrow input[type=color]")];
@@ -248,6 +248,17 @@ qa(".dot")[0].click(); ok("dot jump back", q("h2").textContent==="Before you sta
   ok("Up moves a page earlier; the saved order and the wizard steps follow it", names()==="Weather,Home,Timer" && e._config.page_order.indexOf("weather")<e._config.page_order.indexOf("home") && e._steps().filter(s=>["home","weather","timer"].includes(s)).join()==="weather,home,timer");
   btn(1,"down").click();
   ok("Down moves a page later, past pages that are switched off", names()==="Weather,Timer,Home" && e._config.page_order.indexOf("timer")<e._config.page_order.indexOf("home")); }
+{ const e=document.createElement("bedside-clock-setup-card"); e.hass={states:{"light.lamp":{state:"off",attributes:{friendly_name:"Lamp"}}},entities:{},callWS:async()=>({})}; document.getElementById("host").appendChild(e); e.setConfig({type:"custom:bedside-clock-setup-card"});
+  e._config.pages.home.enabled=true; e._config.pages.weather.enabled=true; e._config.navbar.toggles=["light.lamp","fan.ceiling"]; e._step=e._steps().indexOf("pages"); e._render();
+  const names=()=>[...e.querySelectorAll(".orow .n")].map(x=>x.textContent.replace(/^\d+\. /,"")).join();
+  const btn=(i,t)=>[...e.querySelectorAll(".orow")][i].querySelectorAll("button")[t==="up"?0:1];
+  ok("Pages step Order: the navbar's light and fan toggles are listed after the pages, by name, with a note", names()==="Home,Weather,Lamp (light toggle),fan.ceiling (fan toggle)" && e.textContent.includes("only appear in the navbar"));
+  btn(2,"up").click();
+  ok("A toggle can be moved among the pages; the wizard steps (pages only) are unchanged", names()==="Home,Lamp (light toggle),Weather,fan.ceiling (fan toggle)" && e._config.page_order.indexOf("light.lamp")<e._config.page_order.indexOf("weather") && e._steps().filter(s=>["home","weather"].includes(s)).join()==="home,weather");
+  e._config.navbar.hide=true; e._render();
+  ok("With the navbar hidden the toggles are left out of the Order list", names()==="Home,Weather");
+  btn(1,"up").click();
+  ok("...and moving pages then keeps the toggles' saved places", e._config.page_order.includes("light.lamp") && e._config.page_order.includes("fan.ceiling")); }
 { const states={"select.old_calendar_view":{state:"unavailable",attributes:{}},"select.kd_calendar_view":{state:"Closed",attributes:{}},"button.kd_show_cameras":{state:"unknown",attributes:{friendly_name:"KD Show Cameras"}}};
   const entities={"select.kd_calendar_view":{entity_id:"select.kd_calendar_view",device_id:"kd"},"button.kd_show_cameras":{entity_id:"button.kd_show_cameras",device_id:"kd"},"select.old_calendar_view":{entity_id:"select.old_calendar_view",device_id:"old"}};
   const e=document.createElement("bedside-clock-setup-card"); e.hass={states,entities,callWS:async()=>({})}; document.getElementById("host").appendChild(e); e.setConfig({type:"custom:bedside-clock-setup-card"});

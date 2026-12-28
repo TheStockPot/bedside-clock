@@ -1,7 +1,7 @@
 <!doctype html><meta charset="utf-8"><pre id="out">running</pre>
 <script>window.addEventListener("error", e => { document.getElementById("out").textContent = "ERROR " + e.message + " (line " + e.lineno + ")"; });</script>
 <script type="module">
-import { ksPick, ksShortcutAction, pageOrder, applyPaletteOverride, canChooseDisplay, displayOf, hasShortcut, kioskEntities, ksChosen, ksActive, generateDashboard, normaliseConfig, missingDependencies, marketplaceLink, layoutNavbarRoutes, paletteFromPixels, paletteFromGradient, palettePreset, resolvePalette, uses12Hour } from "../dist/bedside-clock-strategy.js";
+import { navbarOrder, toggleRoute, ksPick, ksShortcutAction, pageOrder, applyPaletteOverride, canChooseDisplay, displayOf, hasShortcut, kioskEntities, ksChosen, ksActive, generateDashboard, normaliseConfig, missingDependencies, marketplaceLink, layoutNavbarRoutes, paletteFromPixels, paletteFromGradient, palettePreset, resolvePalette, uses12Hour } from "../dist/bedside-clock-strategy.js";
 const res = []; const ok = (n, c) => res.push((c ? "PASS " : "FAIL ") + n);
 // the navbar card is wrapped together with the climate pop-up, so search for it
 const findNav = (n) => { if (Array.isArray(n)) { for (const i of n) { const r = findNav(i); if (r) return r; } return null; } if (n && typeof n === "object") { if (n.type === "custom:navbar-card") return n; for (const v of Object.values(n)) { const r = findNav(v); if (r) return r; } } return null; };
@@ -188,6 +188,26 @@ ok("5 pages no light = flat", r.length===5 && !r.some(x=>x.popup));
 r = layoutNavbarRoutes(pg(6), null);
 ok("6 pages no light: 4 + menu", r.length===5 && r[4].popup.length===2 && r[4].tap_action.action==="open-popup");
 ok("menu label blank when labels off", layoutNavbarRoutes(pg(7).map(x=>({...x,label:""})), lt)[3].label==="");
+{ const t = (n) => Array.from({length:n},(_,i)=>({icon:"mdi:lightbulb",label:"",url:"",id:"t"+i}));
+  r = layoutNavbarRoutes(pg(2), t(2));
+  ok("2 pages + 2 toggles = flat, toggles at the bottom in order", r.length===4 && !r.some(x=>x.popup) && r[2].id==="t0" && r[3].id==="t1");
+  r = layoutNavbarRoutes(pg(4), t(2));
+  ok("4 pages + 2 toggles: 2 pages + menu(2) + 2 toggles", r.length===5 && r[2].popup.length===2 && r[3].id==="t0" && r[4].id==="t1");
+  r = layoutNavbarRoutes(pg(3), t(5));
+  ok("3 pages + 5 toggles: one page + menu, 3 toggles top level, the rest at the end of the menu", r.length===5 && r[1].popup.length===4 && r[1].popup[2].id==="t3" && r[1].popup[3].id==="t4" && r.slice(2).map(x=>x.id).join()==="t0,t1,t2");
+  r = layoutNavbarRoutes([], t(6));
+  ok("no pages + 6 toggles: 4 top level + menu with the rest", r.length===5 && r.some(x=>x.popup && x.popup.length===2));
+  r = layoutNavbarRoutes(pg(1), t(2), 5, [{id:"fan"}]);
+  ok("climate tail sits between pages and toggles", r.map(x=>x.id||"p").join()==="p,fan,t0,t1"); }
+{ const f = toggleRoute("fan.bedroom"), l = toggleRoute("light.lamp");
+  ok("fan toggle: icon swaps between mdi:fan and mdi:fan-off with its state; light keeps mdi:lightbulb; both toggle, hold for more-info", /mdi:fan'/.test(f.icon) && /mdi:fan-off/.test(f.icon) && /fan\.bedroom/.test(f.icon) && /^\[\[\[/.test(f.icon) && f.tap_action.action==="toggle" && f.tap_action.entity==="fan.bedroom" && f.hold_action.action==="more-info" && l.icon==="mdi:lightbulb" && /light\.lamp/.test(l.icon_color));
+  const jsOk = (() => { const body = f.icon.replace(/^\[\[\[|\]\]\]\s*$/g, ""); const fn = new Function("hass", body); return fn({ states: { "fan.bedroom": { state: "on" } } })==="mdi:fan" && fn({ states: { "fan.bedroom": { state: "off" } } })==="mdi:fan-off" && fn({ states: {} })==="mdi:fan-off"; })();
+  ok("fan toggle icon template evaluates to mdi:fan when on and mdi:fan-off when off", jsOk); }
+ok("navbar order: toggles placed among the pages via page_order show there in the navbar; climate stays at the bottom before the toggles that follow the last page", (() => { const c = { ...full, device: "echo_show_8", page_order: ["light.lamp", "home", "fan.ceiling", "weather"], navbar: { toggles: ["fan.ceiling", "light.lamp", "light.desk"], hide: false }, pages: { home: { enabled: true }, weather: { enabled: true, entity: "weather.forecast_home" }, climate: { enabled: true, entity: "climate.living_room" } } }; const r = findNav(generateDashboard(c, hass).views[0]).routes; const id = (x) => x.tap_action && x.tap_action.entity ? x.tap_action.entity : String(x.url || "").includes("#") ? "climate" : x.label; return r.map(id).join() === "light.lamp,Home,fan.ceiling,Weather,climate,light.desk"; })());
+ok("navbar order: a full bar keeps the toggles in their places and puts the More popup after the last page left in the bar", (() => { const c = { ...full, page_order: ["home", "light.lamp", "weather", "calendar", "timer"], navbar: { toggles: ["light.lamp"], hide: false }, pages: { home: { enabled: true }, weather: { enabled: true, entity: "weather.forecast_home" }, calendar: { enabled: true, entities: ["calendar.x"] }, timer: { enabled: true }, shopping: { enabled: true, entity: "todo.x" } } }; const r = findNav(generateDashboard(c, hass).views[0]).routes; return r.length === 5 && r[1].tap_action.entity === "light.lamp" && r[4].popup && r[4].popup.length === 2; })());
+ok("navbarOrder: unknown and removed toggles are ignored; new toggles follow at the end; hidden navbar has none; normaliseConfig drops removed toggles from page_order", (() => { const a = navbarOrder({ page_order: ["fan.gone", "light.a", "home"], navbar: { toggles: ["light.a", "fan.b"] } }); const h = navbarOrder({ page_order: ["light.a"], navbar: { toggles: ["light.a"], hide: true } }); const n = normaliseConfig({ page_order: ["fan.gone", "light.a", "home"], navbar: { toggles: ["light.a"] } }).page_order; return a[0] === "light.a" && a[1] === "home" && a[a.length - 1] === "fan.b" && !a.includes("fan.gone") && !h.includes("light.a") && n.join() === "light.a,home"; })());
+ok("normaliseConfig: an older light_entity becomes the first toggle and is removed; toggles are de-duplicated", (() => { const a = normaliseConfig({ navbar: { light_entity: "light.a", toggles: ["fan.b", "light.a"] } }).navbar; const b = normaliseConfig({}).navbar; return a.toggles.join()==="light.a,fan.b" && !("light_entity" in a) && Array.isArray(b.toggles) && b.toggles.length===0; })());
+ok("navbar toggles: lights and fans each get a button; the first light still fills an empty first Home card", (() => { const c = { ...full, navbar: { toggles: ["fan.ceiling", "light.lamp"], hide: false }, pages: { home: { enabled: true } } }; const v = generateDashboard(c, hass).views[0]; const nav = JSON.stringify(v); return /"entity":"fan\.ceiling"/.test(nav) && /mdi:fan-off/.test(nav) && /"entity":"light\.lamp"/.test(nav); })());
 const gp = palettePreset(ext);
 const gall = generateDashboard({ ...ext, device: "echo_show_8", pages: { ...ext.pages, weather: { enabled: true, entity: "weather.forecast_home" } } }, hass, undefined, undefined);
 const gv = (path) => gall.views.find(v => v.path === path);
